@@ -1,22 +1,15 @@
 from fastapi import FastAPI
+from routes import auth
+from db.init_db import init_db
 
-# Create FastAPI app
 app = FastAPI()
 
-# Root route (test if server is working)
+# Create tables
+init_db()
+
+# Include routes
+app.include_router(auth.router)
+
 @app.get("/")
-def read_root():
-    return {"message": "Backend is running 🚀"}
-
-# Health check route
-@app.get("/health")
-def health_check():
-    return {"status": "OK"}
-
-# Sample test route
-@app.get("/test")
-def test_route():
-    return {
-        "message": "API is working",
-        "success": True
-    }
+def root():
+    return {"message": "Backend running 🚀"}
