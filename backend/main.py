@@ -1,25 +1,33 @@
+# main.py
 from fastapi import FastAPI
-from routes import auth
-from routes import predict
-
+from routes import auth, predict, chat
+from dotenv import load_dotenv
 from db.init_db import init_db
 from core.model_loader import load_model
+import logging
+
+logging.basicConfig(level=logging.INFO)
+load_dotenv()
 
 app = FastAPI()
 
-# Create tables automatically
 init_db()
 
 
-# Load model at startup
 @app.on_event("startup")
 def startup_event():
     load_model()
+    try:
+        from services.langchain_rag import _build_chain
+        _build_chain()
+        print("RAG chain loaded successfully")
+    except Exception as e:
+        print(f"[STARTUP] RAG chain not loaded (run build_index.py first): {e}")
 
 
-# Register routes
 app.include_router(auth.router)
 app.include_router(predict.router)
+app.include_router(chat.router)
 
 
 @app.get("/")

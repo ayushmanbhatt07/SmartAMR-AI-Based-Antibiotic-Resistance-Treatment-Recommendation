@@ -201,7 +201,14 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# Marimo
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# SmartAMR Project Specific Data
+backend/data/faiss_amr_index/
+backend/data/raw_docs/
+*.csv
+*.tsv
+*.db
+*.sqlite
