@@ -208,6 +208,7 @@ __marimo__/
 # SmartAMR Project Specific Data
 backend/data/faiss_amr_index/
 backend/data/raw_docs/
+backend/model.pkl
 *.csv
 *.tsv
 *.db

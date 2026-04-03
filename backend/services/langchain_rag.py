@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from langchain_community.retrievers import BM25Retriever
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_classic.retrievers import EnsembleRetriever  # Standard modern import
+from langchain_classic.retrievers import EnsembleRetriever
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import RunnableLambda
