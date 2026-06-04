@@ -1,0 +1,712 @@
+{
+  "project_overview": {
+    "name": "SmartAMR",
+    "full_name": "SmartAMR — AI-Based Antibiotic Resistance & Treatment Recommendation",
+    "purpose": "Clinical decision-support backend that predicts antibiotic resistance patterns using ML, explains predictions with SHAP, retrieves treatment guidelines via RAG, and provides an interactive AMR chatbot",
+    "key_capabilities": [
+      "Multi-label ML prediction for 15 antibiotics simultaneously",
+      "SHAP-based explainability showing top contributing risk factors",
+      "RAG pipeline with hybrid retrieval (FAISS + BM25) for clinical guidelines",
+      "Stateful AMR chatbot with session persistence",
+      "Batch predictions for multiple bacterial species",
+      "Historical statistics and local database context"
+    ],
+    "target_users": "Clinical practitioners, microbiologists, infectious disease specialists",
+    "backend_framework": "FastAPI 0.135.2",
+    "database": "MySQL with SQLAlchemy ORM",
+    "authentication": "JWT (HS256) + bcrypt password hashing",
+    "architecture_type": "Microservice-ready REST API with async processing",
+    "status": "Backend complete, ready for frontend development"
+  },
+
+  "api_endpoints": {
+    "authentication": [
+      {
+        "path": "/auth/signup",
+        "method": "POST",
+        "auth_required": false,
+        "description": "Register new user",
+        "request_schema": {
+          "username": "string",
+          "password": "string"
+        },
+        "response_schema": {
+          "message": "string"
+        },
+        "error_codes": [400]
+      },
+      {
+        "path": "/auth/login",
+        "method": "POST",
+        "auth_required": false,
+        "description": "Login user, receive JWT token",
+        "request_schema": {
+          "username": "string (form-data)",
+          "password": "string (form-data)"
+        },
+        "response_schema": {
+          "access_token": "string",
+          "token_type": "bearer"
+        },
+        "error_codes": [401]
+      }
+    ],
+    "predictions": [
+      {
+        "path": "/predict/",
+        "method": "POST",
+        "auth_required": true,
+        "description": "Single prediction for one bacterial species",
+        "request_schema": {
+          "diabetes": "int (0|1)",
+          "hypertension": "int (0|1)",
+          "hospital_before": "int (0|1)",
+          "infection_freq": "int (0-50)",
+          "age": "int (0-120)",
+          "gender": "int (0|1)",
+          "month": "int (1-12)",
+          "souches": "string (bacterial species name)"
+        },
+        "response_schema": {
+          "prediction": "string (Resistant|Susceptible)",
+          "confidence": "float (0.0-1.0)",
+          "explanation": "string",
+          "top_features": "dict[str, float]",
+          "suggestions": "list[str]",
+          "antibiotic_predictions": "dict[str, str]",
+          "antibiotic_confidences": "dict[str, float]"
+        },
+        "processing_pipeline": [
+          "Feature vector construction (one-hot encoding)",
+          "XGBoost multi-label prediction",
+          "SHAP feature importance extraction",
+          "Historical database statistics query",
+          "RAG-enhanced LLM explanation generation",
+          "Results saved to predictions table"
+        ],
+        "response_time": "2-5 seconds (RAG component)",
+        "error_codes": [401, 400]
+      },
+      {
+        "path": "/predict/batch",
+        "method": "POST",
+        "auth_required": true,
+        "description": "Batch predictions for multiple bacterial species with same patient profile",
+        "request_schema": {
+          "diabetes": "bool",
+          "hypertension": "bool",
+          "hospital_before": "bool",
+          "infection_freq": "int",
+          "age": "int",
+          "gender": "int",
+          "month": "int",
+          "souches_list": "list[str]"
+        },
+        "response_schema": {
+          "results": "dict[str, PredictionResponse]"
+        },
+        "batch_size_limit": "No hard limit (recommend <10 species for UX)",
+        "response_time": "5-15 seconds (RAG × number of species)",
+        "error_codes": [401, 400]
+      }
+    ],
+    "chat": [
+      {
+        "path": "/chat/start",
+        "method": "POST",
+        "auth_required": true,
+        "description": "Start new AMR chatbot session with prediction context",
+        "request_schema": {
+          "message": "string (empty allowed)",
+          "prediction_context": "dict (batch prediction response)",
+          "history": "list[ChatMessage] (empty on init)"
+        },
+        "request_notes": "prediction_context is REQUIRED — run /predict/batch first and pass its response",
+        "response_schema": {
+          "reply": "string (opening message)",
+          "history": "list[ChatMessage]",
+          "session_id": "int"
+        },
+        "critical_note": "FRONTEND MUST SAVE session_id for follow-up messages",
+        "processing": [
+          "Validates prediction_context provided",
+          "Generates opening message (with fallback)",
+          "Auto-generates session title",
+          "Creates ChatSession DB record",
+          "Saves opening message to chat_messages table",
+          "Returns session_id"
+        ],
+        "error_codes": [400, 401]
+      },
+      {
+        "path": "/chat/message",
+        "method": "POST",
+        "auth_required": true,
+        "description": "Send follow-up message in active chat session",
+        "request_schema": {
+          "message": "string (non-empty required)",
+          "session_id": "int (required)",
+          "history": "list[ChatMessage] (frontend can provide, ignored)",
+          "prediction_context": "dict (frontend can provide, ignored — loaded from DB)"
+        },
+        "request_notes": "History and prediction_context loaded automatically from DB using session_id",
+        "response_schema": {
+          "reply": "string",
+          "history": "list[ChatMessage] (full conversation history)",
+          "session_id": "int"
+        },
+        "security": "User can only access their own chat sessions (user_id check)",
+        "processing": [
+          "Load ChatSession from DB (validate ownership)",
+          "Retrieve all ChatMessages for session (ordered by timestamp)",
+          "Load stored prediction_context from ChatSession",
+          "Pass to LLM chatbot with multi-provider fallback",
+          "Save user message + assistant reply to chat_messages table",
+          "Return updated history"
+        ],
+        "response_time": "1-3 seconds",
+        "error_codes": [400, 401, 404, 503]
+      },
+      {
+        "path": "/chat/sessions",
+        "method": "GET",
+        "auth_required": true,
+        "description": "List all past chat sessions for current user",
+        "response_schema": {
+          "sessions": "list[ChatSessionSummary]"
+        },
+        "session_summary_fields": {
+          "id": "int",
+          "title": "string | null",
+          "created_at": "datetime"
+        },
+        "response_time": "<100ms",
+        "error_codes": [401]
+      }
+    ],
+    "health": [
+      {
+        "path": "/",
+        "method": "GET",
+        "auth_required": false,
+        "description": "Health check endpoint",
+        "response_schema": {
+          "message": "string"
+        }
+      }
+    ]
+  },
+
+  "database_schema": {
+    "tables": [
+      {
+        "name": "users",
+        "purpose": "User authentication and identity",
+        "columns": [
+          {
+            "name": "id",
+            "type": "Integer",
+            "constraints": ["PRIMARY KEY", "auto-increment"],
+            "indexed": true
+          },
+          {
+            "name": "username",
+            "type": "String(100)",
+            "constraints": ["UNIQUE", "NOT NULL"],
+            "indexed": true
+          },
+          {
+            "name": "hashed_password",
+            "type": "String(255)",
+            "constraints": ["NOT NULL"]
+          }
+        ]
+      },
+      {
+        "name": "predictions",
+        "purpose": "Store all patient predictions and analysis results",
+        "columns": [
+          {
+            "name": "id",
+            "type": "Integer",
+            "constraints": ["PRIMARY KEY", "auto-increment"]
+          },
+          {
+            "name": "user_id",
+            "type": "Integer",
+            "constraints": ["FOREIGN KEY → users.id", "NOT NULL"]
+          },
+          {
+            "name": "input_data",
+            "type": "JSON",
+            "constraints": ["NOT NULL"],
+            "description": "Patient features: Diabetes, Age, Gender, Month, Infection_Freq, Souches, etc."
+          },
+          {
+            "name": "prediction",
+            "type": "String(50)",
+            "constraints": ["NOT NULL"],
+            "values": ["Resistant", "Susceptible"]
+          },
+          {
+            "name": "confidence",
+            "type": "Float",
+            "constraints": ["NOT NULL"],
+            "range": [0.0, 1.0]
+          },
+          {
+            "name": "top_features",
+            "type": "JSON",
+            "constraints": ["NULL"],
+            "description": "SHAP feature importance dict: {feature_name: shap_value}"
+          },
+          {
+            "name": "llm_explanation",
+            "type": "Text",
+            "constraints": ["NULL"],
+            "description": "RAG-generated clinical explanation"
+          },
+          {
+            "name": "suggested_antibiotics",
+            "type": "JSON",
+            "constraints": ["NULL"],
+            "description": "List of LLM-recommended antibiotics"
+          },
+          {
+            "name": "created_at",
+            "type": "DateTime",
+            "constraints": ["DEFAULT: UTC now"],
+            "indexed": true
+          }
+        ]
+      },
+      {
+        "name": "chat_sessions",
+        "purpose": "Track AMR chatbot sessions with prediction context",
+        "columns": [
+          {
+            "name": "id",
+            "type": "Integer",
+            "constraints": ["PRIMARY KEY", "auto-increment"]
+          },
+          {
+            "name": "user_id",
+            "type": "Integer",
+            "constraints": ["FOREIGN KEY → users.id", "NOT NULL"],
+            "indexed": true
+          },
+          {
+            "name": "prediction_id",
+            "type": "Integer",
+            "constraints": ["FOREIGN KEY → predictions.id", "NULL"]
+          },
+          {
+            "name": "title",
+            "type": "String(200)",
+            "constraints": ["NULL"],
+            "description": "Auto-generated session title"
+          },
+          {
+            "name": "prediction_context",
+            "type": "JSON",
+            "constraints": ["NULL"],
+            "description": "Stored batch prediction response (full context for chatbot)"
+          },
+          {
+            "name": "created_at",
+            "type": "DateTime",
+            "constraints": ["DEFAULT: UTC now"],
+            "indexed": true
+          }
+        ],
+        "relationships": [
+          "has_many: chat_messages (ordered by created_at)",
+          "belongs_to: user"
+        ]
+      },
+      {
+        "name": "chat_messages",
+        "purpose": "Store individual messages within chat sessions",
+        "columns": [
+          {
+            "name": "id",
+            "type": "Integer",
+            "constraints": ["PRIMARY KEY", "auto-increment"]
+          },
+          {
+            "name": "session_id",
+            "type": "Integer",
+            "constraints": ["FOREIGN KEY → chat_sessions.id", "NOT NULL"],
+            "indexed": true
+          },
+          {
+            "name": "role",
+            "type": "String(50)",
+            "constraints": ["NOT NULL"],
+            "values": ["user", "assistant"]
+          },
+          {
+            "name": "content",
+            "type": "Text",
+            "constraints": ["NOT NULL"]
+          },
+          {
+            "name": "created_at",
+            "type": "DateTime",
+            "constraints": ["DEFAULT: UTC now"]
+          }
+        ]
+      }
+    ],
+    "indexes": [
+      "users.username (UNIQUE)",
+      "chat_sessions.user_id",
+      "chat_messages.session_id",
+      "predictions.created_at",
+      "chat_sessions.created_at"
+    ],
+    "totals": {
+      "tables": 4,
+      "total_columns": 19,
+      "relationships": "Star pattern: users → (predictions, chat_sessions → chat_messages)"
+    }
+  },
+
+  "services": [
+    {
+      "name": "langchain_rag.py",
+      "location": "backend/services/",
+      "purpose": "Multi-provider RAG pipeline for clinical guideline retrieval and LLM-powered suggestions",
+      "components": {
+        "embedding_model": "Sentence Transformers (all-MiniLM-L6-v2)",
+        "vector_store": "FAISS (60% weight in ensemble)",
+        "sparse_retriever": "BM25 (40% weight in ensemble)",
+        "ensemble_strategy": "Weighted combination of dense + sparse retrieval",
+        "llm_providers": [
+          {
+            "provider": "Groq",
+            "model": "llama-3.3-70b-versatile",
+            "free_limit": "14,400 requests/day",
+            "priority": 1
+          },
+          {
+            "provider": "Google AI Studio",
+            "model": "gemini-2.0-flash",
+            "free_limit": "Most generous",
+            "priority": 2
+          },
+          {
+            "provider": "OpenRouter",
+            "model": "google/gemma-3-27b-it:free",
+            "free_limit": "200 requests/day",
+            "priority": 3
+          },
+          {
+            "provider": "OpenRouter Auto-Free",
+            "model": "openrouter/free",
+            "free_limit": "Auto-selects available",
+            "priority": 4,
+            "fallback": "Never fails (always picks available model)"
+          }
+        ]
+      },
+      "key_function": "generate_suggestions(species, prediction, top_features, local_stats) → AMROutput",
+      "output_schema": {
+        "explanation": "2-3 sentence resistance pattern explanation",
+        "suggestions": "2-4 antibiotic names predicted effective"
+      },
+      "retry_logic": "3 attempts per provider, 5-second delays on rate-limit (429)",
+      "index_location": "backend/data/faiss_amr_index",
+      "initialization": "Cached at startup from /predict route",
+      "error_handling": "Logs warnings for missing keys, gracefully continues with LLM fallback"
+    },
+    {
+      "name": "chatbot.py",
+      "location": "backend/services/",
+      "purpose": "Stateful AMR chatbot service with context-aware responses",
+      "components": {
+        "opening_message_generator": "Creates session-specific greetings based on patient results",
+        "session_title_generator": "Auto-generates descriptive session names",
+        "chat_reply_function": "Generates LLM responses contextualized to resistance profile",
+        "llm_providers": [
+          {
+            "provider": "Groq",
+            "model": "llama-3.3-70b-versatile",
+            "priority": 1
+          },
+          {
+            "provider": "OpenRouter",
+            "model": "meta-llama/llama-3.3-70b-instruct:free",
+            "priority": 2
+          },
+          {
+            "provider": "OpenRouter Auto-Free",
+            "model": "openrouter/free",
+            "priority": 3,
+            "fallback": true
+          }
+        ]
+      },
+      "key_functions": [
+        "get_opening_message(prediction_context) → str",
+        "generate_session_title(prediction_context) → str",
+        "chat_reply(message, history, prediction_context) → str"
+      ],
+      "message_format": "ChatOpenAI message objects with roles (SystemMessage, HumanMessage, AIMessage)",
+      "context_formatting": "Converts prediction_context dict to readable patient summary for LLM",
+      "temperature": 0.3,
+      "error_handling": "Logs provider init failures, tries next in list"
+    },
+    {
+      "name": "sql_stats.py",
+      "location": "backend/services/",
+      "purpose": "Query historical AMR patterns from local MySQL database",
+      "functionality": "Groups predictions by bacterial species, counts Resistant vs Susceptible outcomes",
+      "query_type": "Native SQL with parameterized queries (injection-safe)",
+      "output_format": "Natural language summary string with percentages",
+      "usage": "Passed to RAG service to enhance clinical context",
+      "error_handling": "Returns generic message if species has <1 historical records or DB error",
+      "database_table": "predictions (uses input_data JSON extraction)"
+    },
+    {
+      "name": "core/explainability.py",
+      "location": "backend/core/",
+      "purpose": "SHAP-based feature importance extraction for prediction explainability",
+      "method": "TreeExplainer (works with XGBoost and scikit-learn tree models)",
+      "feature_ranking": "Absolute mean SHAP values, top N returned (default: 3)",
+      "output_format": "dict[feature_name: float]",
+      "robustness": "Handles pipeline objects, multi-label outputs (2D/3D tensors), never crashes",
+      "key_function": "get_top_features(input_df, top_n=3) → dict[str, float]"
+    },
+    {
+      "name": "core/security.py",
+      "location": "backend/core/",
+      "purpose": "JWT token management and password hashing",
+      "functions": {
+        "hash_password(password)": "bcrypt with salt",
+        "verify_password(password, hashed)": "Constant-time comparison",
+        "create_access_token(data)": "HS256 JWT with expiry configured",
+        "get_current_user(token, db)": "Validates JWT, returns User object (FastAPI dependency)"
+      },
+      "auth_mechanism": "OAuth2PasswordBearer + FastAPI Depends()",
+      "token_expiry": "Configurable (default: 60 minutes)",
+      "algorithm": "HS256"
+    },
+    {
+      "name": "core/model_loader.py",
+      "location": "backend/core/",
+      "purpose": "Lazy-load XGBoost multi-label classification model",
+      "features": [
+        "Auto-downloads from Google Drive if missing (gdown)",
+        "LRU cache prevents reloading on each prediction",
+        "Handles scikit-learn pipeline inspection",
+        "One-hot encoding built into pipeline"
+      ]
+    }
+  ],
+
+  "recommendations_for_frontend": {
+    "technology_stack": {
+      "framework_options": ["React 18+", "Vue 3", "Next.js 14+"],
+      "recommended": "React with TypeScript + Vite OR Next.js with App Router",
+      "state_management": ["Redux Toolkit", "Zustand", "Pinia (Vue)"],
+      "api_client": ["Axios with retry interceptor", "TanStack React Query", "SWR"],
+      "charting": ["Plotly.js (interactive)", "Chart.js (simple)", "Recharts (React)"],
+      "styling": ["Tailwind CSS", "Material-UI (clinical theme)", "shadcn/ui"],
+      "authentication": "Secure httpOnly cookie (JWT) with optional refresh token mechanism"
+    },
+
+    "feature_priorities": [
+      {
+        "priority": "P0",
+        "feature": "User Authentication",
+        "components": ["Signup form", "Login form", "Logout button", "Protected routes"],
+        "backend_dependency": "/auth/signup, /auth/login"
+      },
+      {
+        "priority": "P0",
+        "feature": "Patient Data Input Form",
+        "components": ["Multi-step form", "Real-time validation", "Conditional fields"],
+        "fields": [
+          { "name": "age", "type": "number", "range": "0-120", "required": true },
+          { "name": "gender", "type": "select", "values": ["0 (Female)", "1 (Male)"], "required": true },
+          { "name": "diabetes", "type": "checkbox", "required": true },
+          { "name": "hypertension", "type": "checkbox", "required": true },
+          { "name": "hospital_before", "type": "checkbox", "required": true },
+          { "name": "infection_freq", "type": "number", "range": "0-50", "required": true },
+          { "name": "month", "type": "select", "values": "1-12", "required": true },
+          { "name": "souches_list", "type": "multi-select", "options": "Dynamic from API or predefined list", "required": true }
+        ],
+        "backend_dependency": "/predict/batch"
+      },
+      {
+        "priority": "P0",
+        "feature": "Prediction Results Display",
+        "components": [
+          "Overall resistance prediction (large card with Resistant/Susceptible)",
+          "Confidence score (% display)",
+          "Clinical explanation (text block)",
+          "Suggested antibiotics (pill/tag list)"
+        ],
+        "backend_dependency": "Response from /predict/ or /predict/batch"
+      },
+      {
+        "priority": "P1",
+        "feature": "Antibiotic Resistance Matrix",
+        "components": [
+          "Per-antibiotic prediction (Resistant/Susceptible)",
+          "Per-antibiotic confidence (0-100%)",
+          "Visualization options: Heatmap | Table | Bar chart"
+        ],
+        "data_source": "antibiotic_predictions, antibiotic_confidences from PredictionResponse"
+      },
+      {
+        "priority": "P1",
+        "feature": "SHAP Feature Importance Visualization",
+        "components": [
+          "Bar chart showing top contributing factors",
+          "Feature names + SHAP values",
+          "Tooltip on hover for details"
+        ],
+        "data_source": "top_features from PredictionResponse",
+        "recommended_library": "Plotly or Chart.js"
+      },
+      {
+        "priority": "P1",
+        "feature": "Chat Interface",
+        "components": [
+          "Message input box",
+          "Chat history display (chronological)",
+          "Clear user vs assistant message styling",
+          "Session title display",
+          "Timestamps (optional)"
+        ],
+        "backend_dependency": "/chat/start, /chat/message",
+        "critical_requirement": "Frontend MUST save session_id in localStorage on /chat/start response"
+      },
+      {
+        "priority": "P2",
+        "feature": "Chat Session History",
+        "components": [
+          "Sidebar/drawer showing past sessions",
+          "Session titles, creation timestamps",
+          "Click to resume session"
+        ],
+        "backend_dependency": "/chat/sessions"
+      },
+      {
+        "priority": "P2",
+        "feature": "Batch Prediction UI",
+        "components": [
+          "Form: single patient data input",
+          "Multi-select or add/remove interface for bacterial species",
+          "Submit button",
+          "Results display: tabs or accordion for each species"
+        ],
+        "backend_dependency": "/predict/batch with souches_list"
+      },
+      {
+        "priority": "P2",
+        "feature": "Loading & Error States",
+        "components": [
+          "Loading skeleton for prediction results (2-5s wait)",
+          "Error boundaries with fallback UI",
+          "Toast notifications for validation errors",
+          "Retry mechanism for failed API calls"
+        ],
+        "note": "RAG component adds 2-5s latency — communicate to user"
+      },
+      {
+        "priority": "P3",
+        "feature": "Clinical References",
+        "components": [
+          "Links to EUCAST guidelines",
+          "WHO treatment recommendations",
+          "Disclaimer: 'Always consult a physician before treatment decisions'"
+        ]
+      },
+      {
+        "priority": "P3",
+        "feature": "Accessibility & Mobile Responsiveness",
+        "components": [
+          "WCAG 2.1 AA compliance",
+          "Mobile-friendly layout for tablets",
+          "High contrast theme for clinical use",
+          "Clear labeling of medical terminology"
+        ]
+      },
+      {
+        "priority": "P3",
+        "feature": "Advanced Features (Future)",
+        "options": [
+          "Prediction comparison (side-by-side)",
+          "Export results (PDF, CSV)",
+          "Collaboration (share with clinicians)",
+          "High-risk alerts",
+          "EMR/EHR integration"
+        ]
+      }
+    ],
+
+    "data_flow_diagrams": {
+      "single_prediction": "Patient Input → POST /predict/ → ML + SHAP + RAG → Display Results → Offer Chat",
+      "batch_prediction": "Patient Input + Species List → POST /predict/batch → Per-Species Results → Tabbed Display → Chat per species",
+      "chat_workflow": "Show Results → 'Ask about this' → POST /chat/start (session_id) → User Types → POST /chat/message (session_id) → Repeat"
+    },
+
+    "critical_implementation_notes": [
+      "BACKEND SESSION PERSISTENCE: Frontend must save session_id from /chat/start in localStorage and pass it on every /chat/message call",
+      "TOKEN STORAGE: Use httpOnly cookies (server-set) for JWT to prevent XSS attacks. Set domain and secure flags.",
+      "LOADING UX: /predict and /predict/batch take 2-5 seconds due to RAG + LLM. Show clear loading indicators.",
+      "ERROR HANDLING: LLM fallback is automatic on backend, but RAG may fail if FAISS index missing. Always provide fallback explanation.",
+      "FORM VALIDATION: Match backend constraints exactly (Age: 0-120, Month: 1-12, Infection_Freq: 0-50) for smooth UX.",
+      "BATCH PREVIEW: Show species list before submitting batch prediction for confirmation.",
+      "CHAT CONTEXT: Prediction_context is large JSON — cache in Redux/Zustand to avoid re-fetching.",
+      "MEDICAL COMPLIANCE: Display clear disclaimer about consulting physicians. Consider HIPAA/GDPR if handling real patient data."
+    ],
+
+    "api_integration_checklist": [
+      "☐ Implement signup/login with JWT stored in httpOnly cookie",
+      "☐ Add Bearer token to all /predict and /chat requests (Authorization header)",
+      "☐ Handle 401 errors (redirect to login)",
+      "☐ Implement session_id persistence in localStorage for chat continuity",
+      "☐ Add retry logic for failed requests (exponential backoff)",
+      "☐ Display loading skeletons for /predict (2-5s latency)",
+      "☐ Format prediction confidence as percentage (×100)",
+      "☐ Create heatmap or table for antibiotic_predictions/confidences",
+      "☐ Visualize top_features with bar chart",
+      "☐ Load chat history on session resume",
+      "☐ Validate form inputs before submission",
+      "☐ Handle LLM explanation fallback (already on backend, but UI should gracefully display it)",
+      "☐ Test batch prediction with multiple species",
+      "☐ Add refresh token mechanism (future — not yet in backend)"
+    ],
+
+    "suggested_ui_components": {
+      "layout": "[Header: Logo/Nav] | [Sidebar: History/Sessions] | [Main: Content Area]",
+      "prediction_card": "Card with resistance status indicator (color), confidence %, explanation text, suggested antibiotics as pills",
+      "antibiotic_table": "Sortable table: Antibiotic | Prediction | Confidence % | Risk indicator",
+      "feature_chart": "Horizontal bar chart: Feature names on Y, SHAP values on X, color-coded by impact",
+      "chat_bubble": "User bubbles (right, light) vs Assistant bubbles (left, darker) with timestamps",
+      "form_validation": "Red error text below field, green checkmark on valid input"
+    },
+
+    "performance_optimization": [
+      "Cache prediction results in Redux/localStorage to avoid resubmission",
+      "Lazy-load chat history only when session opened (not all upfront)",
+      "Debounce form input validation (500ms)",
+      "Use React.memo for antibiotic table to prevent re-renders",
+      "Implement code-splitting for chat and prediction pages",
+      "Use image compression for any medical diagrams/charts"
+    ],
+
+    "testing_recommendations": [
+      "Unit tests for form validation logic",
+      "Integration tests for auth flow (signup → login → predict)",
+      "API mock tests using MSW (Mock Service Worker)",
+      "E2E tests for full workflow: signup → predict → chat",
+      "Visual regression tests for charts/visualizations",
+      "Accessibility tests (axe-core)"
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Create Smart AMR Frontend",
+			"type": "shell",
+			"command": "cd /home/mahadev/Documents/agenticAI\\ projects/SmartAMR-AI-Based-Antibiotic-Resistance-Treatment-Recommendation && npm create vite@latest frontend -- --template react-ts",
+			"args": []
+		}
+	]
+}
