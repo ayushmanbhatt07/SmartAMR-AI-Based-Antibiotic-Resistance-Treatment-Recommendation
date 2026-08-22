@@ -35,13 +35,11 @@ RETRY_DELAY = 5   # seconds between retries
 
 PROVIDERS = [
     {
-        # Fastest — 14,400 req/day free
         "name":        "Groq",
         "base_url":    "https://api.groq.com/openai/v1",
         "api_key_env": "GROQ_API_KEY",
-        "model":       "llama-3.3-70b-versatile",
+        "model":       os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         "headers":     {},
-        "model_kwargs": {},
     },
     {
         # Most generous free tier

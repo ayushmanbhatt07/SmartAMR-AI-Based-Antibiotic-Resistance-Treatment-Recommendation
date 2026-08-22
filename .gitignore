@@ -206,10 +206,9 @@ marimo/_lsp/
 __marimo__/
 
 # SmartAMR Project Specific Data
-backend/data/faiss_amr_index/
+# (FAISS index and datasets are intentionally tracked to allow Render deployment without rebuilding)
 backend/data/raw_docs/
 backend/model.pkl
-*.csv
 *.tsv
 *.db
 *.sqlite
